@@ -124,6 +124,8 @@ class ForecastResponse(BaseModel):
     model: str
     version: str
     alias: str
+    git_commit: str | None = None
+    manifest_sha256: str | None = None
     forecast: list[Point]
     ignored_factors: list[str] = Field(
         description="Факторы запроса, которые модель не использует",
@@ -139,7 +141,10 @@ class ModelInfo(BaseModel):
     Загруженная модель и требования к запросу.
     """
 
-    model: str = Field(description="Имя в реестре, {desk}.{commodity}")
+    model: str = Field(description="Имя модели в реестре MLflow")
+    git_commit: str | None = None
+    manifest_sha256: str | None = None
+    outputs: dict[str, str] | None = None
     desk: str = Field(pattern=NAME_PATTERN)
     commodity: str = Field(pattern=NAME_PATTERN)
     version: str
