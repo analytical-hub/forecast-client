@@ -363,7 +363,13 @@ class DeskModel:
         table.index.name = index_name(self.info.frequency)
         return table
 
-    def predict(self, factors, out_of_range=OutOfRange.REJECT) -> Forecast:
+    def predict(
+        self,
+        factors,
+        out_of_range=OutOfRange.REJECT,
+        *,
+        params=None,
+    ) -> Forecast:
         """
         Прогноз на сценарий факторов.
 
@@ -372,6 +378,7 @@ class DeskModel:
             - out_of_range: значения вне границ модели (info.bounds) —
                 reject: отклонить, clip: считать при границе, extrapolate:
                 считать как есть.
+            - params: словарь параметров модели для этого прогноза.
 
         Returns:
             Прогноз, версия модели, неиспользованные факторы и предупреждения
@@ -383,15 +390,18 @@ class DeskModel:
             ForecastRequestError: сервис отклонил сценарий.
         """
 
+        payload = {
+            "rows": rows(factors, self.info.frequency),
+            "out_of_range": OutOfRange(out_of_range).value,
+        }
+        if params is not None:
+            payload["params"] = params
         body = parse(
             ForecastResponse,
             self.request(
                 "POST",
                 f"/forecast/{self.desk}/{self.commodity}",
-                {
-                    "rows": rows(factors, self.info.frequency),
-                    "out_of_range": OutOfRange(out_of_range).value,
-                },
+                payload,
             ),
         )
         if body.ignored_factors:

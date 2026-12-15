@@ -15,7 +15,7 @@ from forecast_client.exceptions import (
     ServiceUnavailableError,
 )
 from forecast_client.model import DeskModel, Forecast, desks
-from forecast_client.schemas import OutOfRange
+from forecast_client.schemas import ForecastRequest, OutOfRange
 
 HOST = "http://service"
 
@@ -341,6 +341,25 @@ def test_predict_base_scenario(wheat) -> None:
     assert (
         repr(result) == "Forecast(wheat v3 @prod, 2026-09–2026-10, месяцев: 2)"
     )
+
+
+def test_params_apply_to_one_request(wheat, sent) -> None:
+    factors = scenario_frame()
+    params = {"rate": 7.5, "options": {"enabled": True, "years": [2027]}}
+    wheat.predict(factors)
+    wheat.predict(
+        factors,
+        "clip",
+        params=params,
+    )
+    wheat.predict(factors)
+
+    base, changed, again = [json.loads(req.content) for req in sent]
+    assert base.keys() == {"rows", "out_of_range"}
+    assert ForecastRequest.model_validate(base).params == {}
+    assert changed == {**base, "out_of_range": "clip", "params": params}
+    assert ForecastRequest.model_validate(changed).params == params
+    assert again == base
 
 
 def test_unknown_alias(transport) -> None:

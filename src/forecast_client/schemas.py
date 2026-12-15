@@ -1,7 +1,7 @@
 from enum import StrEnum
 from typing import Final
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, JsonValue
 
 # Деск и товар попадают в путь и в имя модели {desk}.{commodity}: латиница,
 # цифры, подчёркивание, до 64
@@ -100,6 +100,10 @@ class ForecastRequest(BaseModel):
     out_of_range: OutOfRange = Field(
         default=OutOfRange.REJECT,
         description="Значения факторов вне границ модели",
+    )
+    params: dict[str, JsonValue] = Field(
+        default_factory=dict,
+        description="Параметры модели для этого прогноза",
     )
 
 

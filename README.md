@@ -70,8 +70,8 @@ FORECAST_API_KEY=<ключ>
 - `model.info` — версия, частота (`M` или `Y`), первый период прогноза,
   факторы, границы факторов.
 - `model.scenario()` — базовый сценарий: `DataFrame` факторов по периодам.
-- `model.predict(factors, out_of_range="reject")` — прогноз; `to_frame()` —
-  таблица со столбцом `forecast`.
+- `model.predict(factors, out_of_range="reject", params=None)` возвращает
+  прогноз. Метод `to_frame()` преобразует его в таблицу со столбцом `forecast`.
 
 ## Сценарий
 
@@ -80,6 +80,12 @@ FORECAST_API_KEY=<ключ>
 - Столбцы — `model.info.factors`, числа без пропусков.
 - Значения вне `model.info.bounds`: `reject` — ошибка, `clip` — считать при
   границе, `extrapolate` — считать как есть.
+
+Для моделей с настраиваемыми параметрами передайте словарь `params`.
+Например, у учебной модели Fuel Demand расход бензина 7,5 л на 100 км
+задаётся вызовом `model.predict(factors, params={"rate": 7.5})`.
+Параметры действуют только на этот расчёт. Следующий вызов
+`model.predict(factors)` использует базовые значения.
 
 ## Ошибки
 
