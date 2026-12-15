@@ -41,7 +41,7 @@ print(forecast.to_frame())
 ## Установка
 
 ```bash
-pip install https://github.com/analytical-hub/forecast-client/archive/refs/tags/v0.14.0.zip
+pip install https://github.com/analytical-hub/forecast-client/archive/refs/tags/v0.15.0.zip
 ```
 
 Python 3.12+. Аккаунт GitHub и git не нужны; другая версия — другой тег в
