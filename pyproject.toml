@@ -7,8 +7,6 @@ name = "forecast-client"
 version = "0.16.0"
 description = "Клиент сервиса прогноза и контракт его API"
 requires-python = ">=3.12"
-# Ставится и в окружения runtimes/ поверх закреплённых версий — только нижние
-# границы
 dependencies = [
     "httpx>=0.28.1",
     "pandas>=2.3.1",
