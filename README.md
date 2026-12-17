@@ -40,10 +40,15 @@ print(result.to_frame())
 
 ## Установка и доступ
 
+Нужны Python 3.12 или новее и шлюз с API v1. Класс `Model` доступен
+начиная с версии `0.16.0`.
+
+```bash
+python -m pip install https://github.com/analytical-hub/forecast-client/archive/refs/tags/v0.16.0.zip
+```
+
 Для локальной установки из каталога клиента используйте
-`python -m pip install .`. В репозитории платформы из корня можно
-выполнить `uv sync --locked`. Нужны Python 3.12 или новее и шлюз
-с API v1. В опубликованном клиенте v0.15.0 класса `Model` ещё нет.
+`python -m pip install .`. Из корня платформы выполните `uv sync --locked`.
 
 Получите адрес и личный ключ у владельца сервиса. Задайте их в окружении
 или в локальном файле `.env`.
