@@ -6,17 +6,24 @@ from typing import Any, ClassVar, Self
 
 import pandas as pd
 
-from forecast_client.exceptions import ClientError, ModelNotFoundError
+from forecast_client.exceptions import (
+    ClientError,
+    ModelNotFoundError,
+    ServiceError,
+)
 from forecast_client.schemas import (
     ALIAS_PATTERN,
+    MODEL_ID_PATTERN,
     NAME_PATTERN,
     ForecastRequest,
     ForecastResponse,
     Frequency,
     ModelAlias,
+    ModelCard,
     ModelInfo,
     OutOfRange,
     Point,
+    PredictionResponse,
     Row,
 )
 from forecast_client.transport import connect, parse, send
@@ -103,7 +110,9 @@ def index_name(frequency) -> str:
     return "month" if frequency == Frequency.MONTH else "year"
 
 
-def rows(factors, frequency=Frequency.MONTH) -> list[dict[str, Any]]:
+def rows(
+    factors, frequency=Frequency.MONTH, *, date_is_factor: bool = False
+) -> list[dict[str, Any]]:
     """
     Строки запроса из таблицы факторов: периоды — индекс или столбец Date.
 
@@ -116,7 +125,10 @@ def rows(factors, frequency=Frequency.MONTH) -> list[dict[str, Any]]:
     if not isinstance(factors, pd.DataFrame):
         msg = f"факторы — DataFrame, а не {type(factors).__name__}"
         raise TypeError(msg)
-    if "Date" in factors.columns:
+    if len(set(map(str, factors.columns))) != len(factors.columns):
+        msg = "Имена столбцов факторов повторяются"
+        raise ValueError(msg)
+    if not date_is_factor and "Date" in factors.columns:
         factors = factors.set_index("Date")
     if factors.empty:
         msg = "таблица факторов пустая"
@@ -199,7 +211,85 @@ class Forecast:
         return table
 
 
-class DeskModel:
+def scenario_frame(body: ForecastRequest, frequency: Frequency) -> pd.DataFrame:
+    """Собрать факторы по периодам в порядке базового сценария."""
+
+    index = pd.Index([row.period for row in body.rows])
+    table = pd.DataFrame(
+        [row.factors for row in body.rows],
+        index=periods(index, frequency),
+    )
+    table.index.name = index_name(frequency)
+    return table
+
+
+class RemoteModel:
+    """Соединение с моделью под выбранным алиасом."""
+
+    def __init__(self, host, alias, api_key, transport) -> None:
+        check(
+            alias,
+            ALIAS_PATTERN,
+            "алиас",
+        )
+        self.alias = alias
+        self.http, self.retries = connect(
+            host,
+            api_key,
+            transport,
+        )
+
+    # Форма JSON-ответа зависит от ручки
+    def request(
+        self,
+        method,
+        path,
+        payload=None,
+    ) -> Any:  # noqa: ANN401
+        """
+        Запрос к сервису по алиасу модели.
+        """
+
+        return send(
+            self.http,
+            self.retries,
+            method,
+            path,
+            payload,
+            params={"alias": self.alias},
+        )
+
+    @staticmethod
+    def warn(model: str, body: ForecastResponse | PredictionResponse) -> None:
+        """Показать предупреждения по месту вызова predict."""
+
+        if body.ignored_factors:
+            warnings.warn(
+                f"{model} не использует факторы: "
+                f"{', '.join(body.ignored_factors)}",
+                stacklevel=3,
+            )
+        if body.warnings:
+            warnings.warn(
+                f"{model}: {'; '.join(body.warnings)}",
+                stacklevel=3,
+            )
+
+    def close(self) -> None:
+        """
+        Закрыть соединения с сервисом.
+        """
+
+        self.http.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_) -> None:
+        self.close()
+
+
+class DeskModel(RemoteModel):
     """
     Модель деска на сервисе прогноза.
 
@@ -242,20 +332,10 @@ class DeskModel:
             NAME_PATTERN,
             "товар",
         )
-        check(
-            alias,
-            ALIAS_PATTERN,
-            "алиас",
-        )
         self.commodity = commodity
-        self.alias = alias
-        self.http, self.retries = connect(
-            host,
-            api_key,
-            transport,
-        )
+        super().__init__(host, alias, api_key, transport)
         try:
-            self.info = self.refresh()
+            self.refresh()
         except ClientError:
             self.http.close()
             raise
@@ -290,26 +370,6 @@ class DeskModel:
                 retries,
                 cls.desk,
             )
-
-    # Форма JSON-ответа зависит от ручки
-    def request(
-        self,
-        method,
-        path,
-        payload=None,
-    ) -> Any:  # noqa: ANN401
-        """
-        Запрос к сервису по алиасу модели.
-        """
-
-        return send(
-            self.http,
-            self.retries,
-            method,
-            path,
-            payload,
-            params={"alias": self.alias},
-        )
 
     def refresh(self) -> ModelInfo:
         """
@@ -355,13 +415,7 @@ class DeskModel:
                 "GET", f"/models/{self.desk}/{self.commodity}/scenario"
             ),
         )
-        index = pd.Index([row.period for row in body.rows])
-        table = pd.DataFrame(
-            [row.factors for row in body.rows],
-            index=periods(index, self.info.frequency),
-        )
-        table.index.name = index_name(self.info.frequency)
-        return table
+        return scenario_frame(body, self.info.frequency)
 
     def predict(
         self,
@@ -404,17 +458,7 @@ class DeskModel:
                 payload,
             ),
         )
-        if body.ignored_factors:
-            warnings.warn(
-                f"{body.model} не использует факторы: "
-                f"{', '.join(body.ignored_factors)}",
-                stacklevel=2,
-            )
-        if body.warnings:
-            warnings.warn(
-                f"{body.model}: {'; '.join(body.warnings)}",
-                stacklevel=2,
-            )
+        self.warn(body.model, body)
         return Forecast(
             commodity=self.commodity,
             version=body.version,
@@ -425,19 +469,6 @@ class DeskModel:
             warnings=tuple(body.warnings),
         )
 
-    def close(self) -> None:
-        """
-        Закрыть соединения с сервисом.
-        """
-
-        self.http.close()
-
-    def __enter__(self) -> Self:
-        return self
-
-    def __exit__(self, *_) -> None:
-        self.close()
-
     def __repr__(self) -> str:
         info = self.info
         return (
@@ -445,3 +476,120 @@ class DeskModel:
             f"@{self.alias}, с {info.first_period}, "
             f"факторов: {len(info.factors)})"
         )
+
+
+class Prediction(PredictionResponse):
+    """Результат расчёта со всеми показателями и версией модели."""
+
+    def to_frame(self) -> pd.DataFrame:
+        """Вернуть по столбцу на показатель с индексом month или year."""
+
+        index = pd.Index([row.period for row in self.forecast])
+        frequency = Frequency.YEAR if index[0].isdigit() else Frequency.MONTH
+        table = pd.DataFrame(
+            # values — поле ответа HTTP, содержащее словарь показателей.
+            [row.values for row in self.forecast],  # noqa: PD011
+            index=periods(index, frequency),
+        )
+        table.index.name = index_name(frequency)
+        return table
+
+
+class Model(RemoteModel):
+    """Независимая модель по model_id из каталога платформы."""
+
+    def __init__(
+        self,
+        model_id: str,
+        host=None,
+        alias=ModelAlias.PROD,
+        api_key=None,
+        transport=None,
+    ) -> None:
+        check(model_id, MODEL_ID_PATTERN, "model_id")
+        self.model_id = model_id
+        self.path = f"/v1/models/{model_id}"
+        super().__init__(host, alias, api_key, transport)
+        try:
+            self.refresh()
+        except ClientError:
+            self.close()
+            raise
+
+    @staticmethod
+    def available(host=None, api_key=None, transport=None) -> list[ModelCard]:
+        """Получить каталог моделей под prod."""
+
+        http, retries = connect(host, api_key, transport)
+        with http:
+            body = send(http, retries, "GET", "/v1/models")
+        if not isinstance(body, list):
+            raise ServiceError(200, "Ожидается список моделей")
+        return [parse(ModelCard, item) for item in body]
+
+    def refresh(self) -> ModelCard:
+        """Обновить карточку текущей версии модели."""
+
+        info = parse(ModelCard, self.request("GET", self.path))
+        if (info.model_id, info.alias) != (self.model_id, self.alias):
+            raise ServiceError(
+                200, "Получена карточка другой модели или алиаса"
+            )
+        self.info = info
+        return info
+
+    def scenario(self) -> pd.DataFrame:
+        """Получить таблицу примера для ручной проверки модели."""
+
+        body = parse(
+            ForecastRequest, self.request("GET", f"{self.path}/scenario")
+        )
+        table = scenario_frame(body, self.info.frequency)
+        table.attrs["forecast_model"] = (self.model_id, self.alias)
+        table.attrs["params"] = body.params
+        return table
+
+    def predict(
+        self,
+        factors: pd.DataFrame,
+        out_of_range=OutOfRange.REJECT,
+        *,
+        params=None,
+    ) -> Prediction:
+        """Рассчитать все показатели по таблице факторов за один запрос."""
+
+        data = rows(
+            factors,
+            self.info.frequency,
+            date_is_factor="Date" in self.info.factors,
+        )
+        source = factors.attrs.get("forecast_model")
+        if params is None and source == (self.model_id, self.alias):
+            params = factors.attrs.get("params")
+        payload = {
+            "rows": data,
+            "out_of_range": OutOfRange(out_of_range).value,
+        }
+        if params is not None:
+            payload["params"] = params
+        result = parse(
+            Prediction, self.request("POST", f"{self.path}/predict", payload)
+        )
+        if (result.model_id, result.alias) != (self.model_id, self.alias):
+            raise ServiceError(200, "Получен прогноз другой модели или алиаса")
+        if [row.period for row in result.forecast] != [
+            item["period"] for item in data
+        ]:
+            raise ServiceError(200, "Периоды ответа расходятся с запросом")
+        codes = self.info.outputs
+        if result.registry_version != self.info.registry_version:
+            codes = list(result.forecast[0].values)
+        expected = set(codes)
+        for row in result.forecast:
+            # values — поле ответа API со значениями за один период.
+            values = row.values  # noqa: PD011
+            if values.keys() != expected:
+                raise ServiceError(200, "Неполный набор выходов прогноза")
+            row.values = {code: values[code] for code in codes}
+        self.warn(self.model_id, result)
+        return result

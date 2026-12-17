@@ -1,101 +1,108 @@
-# forecast-client — клиент сервиса прогноза analytical-hub
+# forecast-client
 
-forecast-client — Python-библиотека для прогнозов моделей analytical-hub на
-свои сценарии факторов: узнать, какие модели доступны, взять базовый сценарий,
-изменить его и получить прогноз.
-
-Для работы нужен ключ доступа — его выдаёт владелец сервиса.
+Клиент Python для прогноза по `model_id`. Таблица факторов передаётся
+в `predict` одним запросом. Результат содержит все публичные показатели
+и версию модели, выполнившую расчёт.
 
 ## Быстрый старт
 
+Для примера в каталоге должна быть доступна модель `demo.fuel.demand`.
+Идентификаторы, факторы и коды выходов своего стенда можно получить
+через `Model.available()`.
+
 ```python
-from forecast_client import DeskModel, desks
+import pandas as pd
+from forecast_client import Model
 
-# 1. Какие дески доступны по вашему ключу
-print(desks())  # ['agro', 'oil', ...]
+for card in Model.available():
+    print(card.model_id, card.factors, card.outputs)
 
+factors = pd.DataFrame(
+    {"FLEET_A": [0.9214, 0.9378]},
+    index=[2026, 2027],
+)
 
-# 2. Клиент деска — один раз на деск
-class AgroModel(DeskModel):
-    desk = "agro"
+with Model("demo.fuel.demand") as model:
+    result = model.predict(factors, params={"rate": 7.5})
 
-
-# 3. Модели деска
-for info in AgroModel.available():
-    print(info.commodity, info.version)  # wheat 4, ...
-
-# 4. Модель и факторы, от которых зависит её прогноз
-wheat = AgroModel("wheat")
-print(wheat.info.factors)  # ['Brent', 'DXY', ...]
-
-# 5. Базовый сценарий — значения факторов по месяцам прогноза — и свой:
-# например, нефть на 10 % дороже базового
-scenario = wheat.scenario()
-scenario["Brent"] *= 1.1
-
-# 6. Прогноз: таблица «месяц → прогноз»
-forecast = wheat.predict(scenario)
-print(forecast.to_frame())
+print(result.model_id, result.model_version)
+print(result.to_frame())
 ```
 
-## Установка
+| year | FUEL_A |
+|---|---:|
+| 2026 | 870.7230 |
+| 2027 | 886.2210 |
 
-```bash
-pip install https://github.com/analytical-hub/forecast-client/archive/refs/tags/v0.15.0.zip
-```
+У модели с несколькими выходами каждый показатель занимает свой столбец.
+Например, для выходов `PRICE`, `DEMAND`, `SUPPLY` вызов
+`result.to_frame()["PRICE"]` вернёт ряд цен без повторного расчёта.
 
-Python 3.12+. Аккаунт GitHub и git не нужны; другая версия — другой тег в
-адресе.
+## Установка и доступ
 
-## Доступ
+Для локальной установки из каталога клиента используйте
+`python -m pip install .`. В репозитории платформы из корня можно
+выполнить `uv sync --locked`. Нужны Python 3.12 или новее и шлюз
+с API v1. В опубликованном клиенте v0.15.0 класса `Model` ещё нет.
 
-Адрес сервиса и ключ — у владельца сервиса. Ключ личный: не передавайте его и
-не кладите в git. Задать их — в окружении или в `.env` рядом с кодом:
+Получите адрес и личный ключ у владельца сервиса. Задайте их в окружении
+или в локальном файле `.env`.
 
 ```bash
 FORECAST_URL=http://<адрес сервиса>:<порт>
 FORECAST_API_KEY=<ключ>
 ```
 
-или прямо в коде: `AgroModel("wheat", host="http://…", api_key="…")`, так же
-у `desks` и `available`.
+Также можно передать `host` и `api_key` в `Model` или `Model.available()`.
+По умолчанию используется `prod`. Для проверки кандидата передайте
+`alias="challenger"` при создании `Model`.
 
-## Что есть
+## Таблица факторов
 
-- `desks()` — дески, модели которых отдаёт сервис.
-- `class <Деск>Model(DeskModel): desk = "<деск>"` — клиент деска.
-- `<Деск>Model.available()` — модели деска.
-- `<Деск>Model("<товар>", alias="prod")` — модель; `alias="challenger"` —
-  версия до выкатки.
-- `model.info` — версия, частота (`M` или `Y`), первый период прогноза,
-  факторы, границы факторов.
-- `model.scenario()` — базовый сценарий: `DataFrame` факторов по периодам.
-- `model.predict(factors, out_of_range="reject", params=None)` возвращает
-  прогноз. Метод `to_frame()` преобразует его в таблицу со столбцом `forecast`.
+- В `model.info` указаны `factors`, `outputs`, `frequency`, `first_period`
+  и `last_period`. Метод `model.refresh()` обновляет карточку.
+- Периоды задаёт индекс или столбец `Date`. Укажите все периоды подряд,
+  например `2026-09` у помесячной модели или `2026` у годовой.
+  Если `Date` входит в список факторов, периоды задаёт индекс.
+- Имена факторов должны быть уникальны. Нужны числа без пропусков. Шлюз
+  перечислит неиспользованные факторы в `result.ignored_factors`.
+- Версия пакета содержится в `result.model_version`, номер записи MLflow
+  в `result.registry_version`. После переключения алиаса прогноз может
+  относиться к более новой версии, чем карточка.
 
-## Сценарий
+## Ручная проверка
 
-- Периоды — индекс или столбец `Date`: `2026-09` у помесячной модели, `2026`
-  у годовой; подряд, с `model.info.first_period`.
-- Столбцы — `model.info.factors`, числа без пропусков.
-- Значения вне `model.info.bounds`: `reject` — ошибка, `clip` — считать при
-  границе, `extrapolate` — считать как есть.
+```python
+with Model("demo.fuel.demand") as model:
+    example = model.scenario()
+    print(example.attrs["params"])
+    baseline = model.predict(example).to_frame()
+    example["FLEET_A"] *= 1.1
+    changed = model.predict(example).to_frame()
+```
 
-Для моделей с настраиваемыми параметрами передайте словарь `params`.
-Например, у учебной модели Fuel Demand расход бензина 7,5 л на 100 км
-задаётся вызовом `model.predict(factors, params={"rate": 7.5})`.
-Параметры действуют только на этот расчёт. Следующий вызов
-`model.predict(factors)` использует базовые значения.
+`scenario()` возвращает пример входной таблицы без расчёта прогноза.
+Если у примера есть параметры, клиент сохраняет их в `DataFrame.attrs`
+и применяет при вызове той же модели и алиаса. Явный словарь `params`
+заменяет их на один вызов. Передайте `params={}` для значений по умолчанию.
+При загрузке своей таблицы вызов `scenario()` не нужен.
+
+## Клиенты десков
+
+Существующие подклассы `DeskModel` и функция `desks()` работают для
+моделей, у которых настроены отдельные адреса десков. В этом интерфейсе
+`forecast.to_frame()` по-прежнему возвращает один столбец `forecast`.
 
 ## Ошибки
 
-Все — подклассы `ClientError`:
+Исключения клиента наследуются от `ClientError`.
 
-- `AuthError` — сервис не принял ключ;
-- `RateLimitError` — превышен лимит запросов, повторить через `retry_after` с;
-- `ModelNotFoundError` — нет такой модели или алиаса;
-- `ForecastRequestError` — сервис отклонил сценарий, по пункту на ошибку;
-- `ServiceUnavailableError` — сервис не ответил: адрес, порт, сеть.
+- `AuthError` — сервис отклонил ключ.
+- `RateLimitError` — превышен лимит запросов.
+- `ModelNotFoundError` — нет такой модели или алиаса.
+- `ForecastRequestError` — проверьте факторы, периоды и параметры.
+- `ServiceError` — ошибка сервиса или нарушение формата ответа.
+- `ServiceUnavailableError` — сервис не ответил.
 
 ## Без Python
 
