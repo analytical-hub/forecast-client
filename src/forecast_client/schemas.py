@@ -1,11 +1,12 @@
 from enum import StrEnum
 from typing import Final
 
-from pydantic import BaseModel, Field, JsonValue
+from pydantic import BaseModel, Field, FiniteFloat, JsonValue
 
 # Деск и товар попадают в путь и в имя модели {desk}.{commodity}: латиница,
 # цифры, подчёркивание, до 64
 NAME_PATTERN: Final = r"^[a-z0-9_]{1,64}$"
+MODEL_ID_PATTERN: Final = r"^[a-zA-Z0-9_-]+(\.[a-zA-Z0-9_-]+)*$"
 ALIAS_PATTERN: Final = r"^[a-z0-9_-]{1,64}$"
 
 
@@ -156,3 +157,39 @@ class ModelInfo(BaseModel):
         default_factory=dict,
         description="Границы факторов: за ними у модели нет данных",
     )
+
+
+class ReleaseInfo(BaseModel):
+    """Фактически обслуживающий запрос выпуск модели."""
+
+    model_id: str = Field(pattern=MODEL_ID_PATTERN)
+    model_version: str
+    alias: str
+    registry_version: str
+    git_commit: str
+    manifest_sha256: str
+
+
+class ModelCard(ReleaseInfo):
+    """Периоды, входные факторы и публичные показатели модели."""
+
+    frequency: Frequency
+    first_period: str
+    last_period: str
+    factors: list[str]
+    outputs: list[str] = Field(min_length=1)
+
+
+class ForecastRow(BaseModel):
+    """Значения всех публичных показателей за один период."""
+
+    period: str
+    values: dict[str, FiniteFloat] = Field(min_length=1)
+
+
+class PredictionResponse(ReleaseInfo):
+    """Прогноз за весь горизонт одним ответом."""
+
+    forecast: list[ForecastRow] = Field(min_length=1)
+    ignored_factors: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
