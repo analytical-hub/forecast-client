@@ -10,11 +10,11 @@
 начиная с версии `0.16.0`.
 
 ```bash
-python -m pip install https://github.com/analytical-hub/forecast-client/archive/refs/tags/v0.16.0.zip
+python -m pip install https://github.com/analytical-hub/forecast-client/archive/refs/tags/v0.16.1.zip
 ```
 Либо uv:
 ```bash
-uv add "forecast-client @ https://github.com/analytical-hub/forecast-client/archive/refs/tags/v0.16.0.zip"
+uv add "forecast-client @ https://github.com/analytical-hub/forecast-client/archive/refs/tags/v0.16.1.zip"
 ```
 
 Получите адрес и личный ключ у владельца сервиса. Задайте их в окружении
