@@ -4,40 +4,6 @@
 в `predict` одним запросом. Результат содержит все публичные показатели
 и версию модели, выполнившую расчёт.
 
-## Быстрый старт
-
-Для примера в каталоге должна быть доступна модель `demo.fuel.demand`.
-Идентификаторы, факторы и коды выходов своего стенда можно получить
-через `Model.available()`.
-
-```python
-import pandas as pd
-from forecast_client import Model
-
-for card in Model.available():
-    print(card.model_id, card.factors, card.outputs)
-
-factors = pd.DataFrame(
-    {"FLEET_A": [0.9214, 0.9378]},
-    index=[2026, 2027],
-)
-
-with Model("demo.fuel.demand") as model:
-    result = model.predict(factors, params={"rate": 7.5})
-
-print(result.model_id, result.model_version)
-print(result.to_frame())
-```
-
-| year | FUEL_A |
-|---|---:|
-| 2026 | 870.7230 |
-| 2027 | 886.2210 |
-
-У модели с несколькими выходами каждый показатель занимает свой столбец.
-Например, для выходов `PRICE`, `DEMAND`, `SUPPLY` вызов
-`result.to_frame()["PRICE"]` вернёт ряд цен без повторного расчёта.
-
 ## Установка и доступ
 
 Нужны Python 3.12 или новее и шлюз с API v1. Класс `Model` доступен
@@ -46,23 +12,79 @@ print(result.to_frame())
 ```bash
 python -m pip install https://github.com/analytical-hub/forecast-client/archive/refs/tags/v0.16.0.zip
 ```
-
-Для локальной установки из каталога клиента используйте
-`python -m pip install .`. Из корня платформы выполните `uv sync --locked`.
+Либо uv:
+```bash
+uv add "forecast-client @ https://github.com/analytical-hub/forecast-client/archive/refs/tags/v0.16.0.zip"
+```
 
 Получите адрес и личный ключ у владельца сервиса. Задайте их в окружении
 или в локальном файле `.env`.
 
 ```bash
-FORECAST_URL=http://<адрес сервиса>:<порт>
+FORECAST_URL=http://45.132.178.79:5001
 FORECAST_API_KEY=<ключ>
 ```
 
 Также можно передать `host` и `api_key` в `Model` или `Model.available()`.
-По умолчанию используется `prod`. Для проверки кандидата передайте
-`alias="challenger"` при создании `Model`.
+
+## Как выбрать модель
+
+`Model.available()` показывает модели под алиасом `prod`. Для каждой модели
+можно посмотреть её идентификатор, входные факторы и выходные показатели.
+
+```python
+from forecast_client import Model
+
+for card in Model.available():
+    print(card.model_id, card.factors, card.outputs)
+```
+
+## Быстрый старт
+
+Сколько бензина потребуется в 2027 году, если автопарк сократится
+на 40 000 машин по сравнению с базовым сценарием?
+
+*Пример на синтетической модели:*
+```python
+from forecast_client import Model
+
+# 1. Выбираем модель
+model = Model("demo.fuel.demand", alias="challenger")
+
+# 2. Получаем базовый сценарий в виде pandas.DataFrame
+baseline = model.scenario()
+
+# 3. Уменьшаем автопарк на 40 000 машин только в 2027 году
+scenario = baseline.copy()
+scenario.loc["2027", "FLEET_A"] -= 0.04
+
+# 4. Рассчитываем прогноз по изменённому сценарию
+result = model.predict(scenario)
+
+# 5. Получаем таблицу с прогнозом по годам
+table = result.to_frame()
+print(table)
+```
 
 ## Таблица факторов
+
+Если у вас уже есть свои данные, передайте таблицу сразу в `predict()`:
+
+```python
+import pandas as pd
+
+from forecast_client import Model
+
+factors = pd.DataFrame(
+    {"FLEET_A": [0.9214, 0.9378]},
+    index=[2026, 2027],
+)
+
+with Model("demo.fuel.demand", alias="challenger") as model:
+    result = model.predict(factors, params={"rate": 7.5}) # значение 7.5 во всех наблюдениях
+
+print(result.to_frame())
+```
 
 - В `model.info` указаны `factors`, `outputs`, `frequency`, `first_period`
   и `last_period`. Метод `model.refresh()` обновляет карточку.
@@ -75,28 +97,10 @@ FORECAST_API_KEY=<ключ>
   в `result.registry_version`. После переключения алиаса прогноз может
   относиться к более новой версии, чем карточка.
 
-## Ручная проверка
-
-```python
-with Model("demo.fuel.demand") as model:
-    example = model.scenario()
-    print(example.attrs["params"])
-    baseline = model.predict(example).to_frame()
-    example["FLEET_A"] *= 1.1
-    changed = model.predict(example).to_frame()
-```
-
 `scenario()` возвращает пример входной таблицы без расчёта прогноза.
-Если у примера есть параметры, клиент сохраняет их в `DataFrame.attrs`
-и применяет при вызове той же модели и алиаса. Явный словарь `params`
+Клиент сохраняет параметры в `baseline.attrs["params"]` и применяет их
+при вызове той же модели и алиаса. Явный словарь `params`
 заменяет их на один вызов. Передайте `params={}` для значений по умолчанию.
-При загрузке своей таблицы вызов `scenario()` не нужен.
-
-## Клиенты десков
-
-Существующие подклассы `DeskModel` и функция `desks()` работают для
-моделей, у которых настроены отдельные адреса десков. В этом интерфейсе
-`forecast.to_frame()` по-прежнему возвращает один столбец `forecast`.
 
 ## Ошибки
 
@@ -111,8 +115,8 @@ with Model("demo.fuel.demand") as model:
 
 ## Без Python
 
-Сервис — HTTP API с ключом в заголовке `X-API-Key`. Описание и песочница —
-`http://<адрес сервиса>:<порт>/docs`, ключ — кнопкой Authorize.
+Сервис — HTTP API с ключом в заголовке `X-API-Key`.
+Swagger UI — `http://45.132.178.79:5001/docs`, ключ — кнопкой Authorize.
 
 ## Лицензия
 
